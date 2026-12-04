@@ -20,6 +20,17 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
 
 ## Unreleased
 
+<!-- #ifdef OSS -->
+
+### Fixed
+
+- Fixed the Prerelease Update Channel installing an older release when a newer
+  beta was out.
+- Fixed Update Drivers going back to an older release after Update Channel was
+  set to Production.
+
+<!-- #endif -->
+
 <!-- #ifdef DRIVERCENTRAL -->
 
 ### Changed
