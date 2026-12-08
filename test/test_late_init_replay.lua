@@ -1,6 +1,7 @@
 -- Each driver's late init replays every property through OnPropertyChanged with no pcall of its own. The router
 -- runs each handler in an xpcall and keeps its error, so a handler that raises stops neither the replay nor the
--- late init. Each driver loads in a Lua of its own: this file runs again with the driver's name.
+-- late init. Each driver loads in a Lua of its own: this file runs again with the driver's name. The template owns
+-- this file.
 --
 -- Run from the driver root:
 --   make test
@@ -26,6 +27,7 @@ end
 --- @param name string The driver's directory under drivers/.
 local function replay(name)
   local dir = ROOT .. "drivers/" .. name .. "/"
+  package.path = dir .. "?.lua;" .. dir .. "?/init.lua;" .. package.path
   package.preload["cloud-client-byte"] = function()
     return {}
   end
@@ -59,12 +61,19 @@ local function replay(name)
   OPC.Late_Init_Probe = function()
     error(PROBE_ERROR)
   end
+  local hook, reported = ON_HANDLER_ERROR, false
+  ON_HANDLER_ERROR = function(source, err)
+    reported = reported or tostring(err):find(PROBE_ERROR, 1, true) ~= nil
+    if hook then
+      return hook(source, err)
+    end
+  end
   local router, replayed = OnPropertyChanged, {}
   OnPropertyChanged = function(property)
     replayed[property] = true
     return router(property)
   end
-  local _, lateErr, out = T.capture(function()
+  local _, lateErr = T.capture(function()
     OnDriverLateInit()
   end)
   escaped = escaped .. tostring(lateErr or "")
@@ -80,7 +89,7 @@ local function replay(name)
   io.write("@@ escaped ", tostring(escaped:find(PROBE_ERROR, 1, true) ~= nil), "\n")
   io.write("@@ missed ", table.concat(missed, ", "), "\n")
   io.write("@@ probe ", tostring(replayed[PROBE] == true), "\n")
-  io.write("@@ printed ", tostring(out:find("OnPropertyChanged error", 1, true) ~= nil), "\n")
+  io.write("@@ reported ", tostring(reported), "\n")
 end
 
 if arg[1] then
@@ -98,7 +107,10 @@ for name in list:lines() do
   end
 end
 list:close()
-T.check("there are drivers to load", #names > 0)
+if #names == 0 then
+  print("No drivers/*/driver.lua: nothing to prove.")
+  T.finish()
+end
 
 for _, name in ipairs(names) do
   T.section(name .. "'s late init replays every property past a handler that raises")
@@ -113,7 +125,7 @@ for _, name in ipairs(names) do
   T.eq("the handler's error doesn't leave the late init", got.escaped, "false")
   T.eq("every property is replayed", got.missed, "")
   T.eq("the one whose handler raised too", got.probe, "true")
-  T.eq("and the router prints that handler's error", got.printed, "true")
+  T.eq("and the router hands that handler's error to the driver's hook", got.reported, "true")
   if not got.loaded then
     print(out)
   end

@@ -28,6 +28,8 @@ Template for a new release entry (copy below the heading, fill in, uncomment):
   beta was out.
 - Fixed Update Drivers going back to an older release after Update Channel was
   set to Production.
+- Fixed a failed driver update leaving the driver file empty or cut short. The
+  old driver file now stays in place.
 
 <!-- #endif -->
 
