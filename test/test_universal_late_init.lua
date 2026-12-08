@@ -81,7 +81,7 @@ do
     local ok, output = startWithFailingProperty("oss", "payload is 100%")
     T.check("OnDriverLateInit returns", ok)
     T.eq("and the driver is initialized", gInitialized, true)
-    T.contains("the property dispatcher prints the error", output, "OnPropertyChanged error:")
+    T.contains("the error goes to the driver's log at Error", output, "[ERROR]: OPC.Boom Lua error:")
     T.contains("as written", output, "payload is 100%")
   end
 
