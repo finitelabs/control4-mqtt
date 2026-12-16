@@ -125,10 +125,10 @@ function OnDriverLateInit()
   connect()
   --#ifdef DRIVERCENTRAL
   -- connect() refuses while the gate holds the broker stopped, and reconnects once a license is back.
-  drivercentral:startGate(function(licensed)
+  drivercentral:startGate(diagnostics:wrap(function(licensed)
     log:info(licensed and "License active; connecting to the broker" or "No active license; disconnecting the broker")
     connect()
-  end)
+  end, "LicenseGate"))
   --#endif
 end
 
