@@ -33,17 +33,6 @@ function C4:UpdateProperty(name, value)
 end
 C4.FireEvent = function() end
 
--- The gate's own 10 s read, captured so a test runs it without firing every other timer.
-local gateRead
-local setTimer = C4.SetTimer
-function C4:SetTimer(ms, fn, repeating)
-  local handle = setTimer(self, ms, fn, repeating)
-  if type(fn) == "function" and debug.getinfo(fn, "S").source:match("lib[/\\]drivercentral%.lua$") then
-    gateRead = fn
-  end
-  return handle
-end
-
 -- A fake C4:MQTT client: Connect succeeds or fails as `broker.up` says, through its callbacks.
 local broker
 function C4:MQTT()
@@ -100,6 +89,12 @@ local function reconnectTimer()
   end
 end
 
+--- The gate's own 10 s read, fired without the other timers.
+local function gateRead()
+  local handle = Timer.DriverCentralGate
+  TimerFunctions[handle](handle, 0)
+end
+
 --- A load of the DriverCentral build with a fresh client and gate.
 --- @param answer? table What the Cloud driver answers each ping with; nil answers nothing.
 --- @param brokerUp? boolean Whether the broker host answers (true unless false).
@@ -114,7 +109,6 @@ local function load(answer, brokerUp)
   cloud.ping, cloud.answer, cloud.silent, cloud.present = nil, answer, answer == nil, true
   broker = { up = brokerUp ~= false, published = {} }
   told = {}
-  gateRead = nil
   DC_OnDriverStatus = nil
   Properties = {
     ["Broker Address"] = "192.0.2.20",
