@@ -182,6 +182,45 @@ do
   ShimSetUIRequest(nil)
 end
 
+T.section("A new companion Director binds by itself, before the add answers, is added, not failed")
+do
+  local addDevice, bind, binds = C4.AddDevice, Bind, 0
+  function C4:AddDevice(file, room, name, done)
+    return addDevice(self, file, room, name, function(id, ...)
+      C4:Bind(ME, 5012, id, 5002, "EXAMPLE_LIGHT")
+      return done(id, ...)
+    end)
+  end
+  function Bind(...)
+    binds = binds + 1
+    return bind(...)
+  end
+  for _, late in ipairs({ false, true }) do
+    project()
+    companions:begin()
+    binds = 0
+    local autobound
+    companions:setup({ need(5012) }):next(function(r)
+      autobound = r
+    end)
+    if late then
+      ShimFireTimers()
+    end
+    ShimAnswerAdds()
+    ShimFireTimers()
+    local when = late and "added after its timeout" or "added in time"
+    local id = consumerOf(5012)
+    T.truthy(when .. ": it is on its binding", id)
+    T.eq(when .. ": it is counted", autobound and { autobound.added, autobound.failed }, late and { 0, 1 } or { 1, 0 })
+    T.eq(when .. ": it is not bound twice", binds, 0)
+    T.eq(when .. ": Navigators are refreshed", refreshed, 1)
+    C4:Unbind(id, 5002)
+    local again = run({ need(5012) })
+    T.eq(when .. ": unbound, it is bound again, so it was remembered", again and again.rebound, 1)
+  end
+  C4.AddDevice, Bind = addDevice, bind
+end
+
 T.section("A need's own room is where a new one goes")
 project()
 run({ need(5012, "Desk Lamp", OFFICE) })
@@ -266,6 +305,13 @@ project({ [510] = existing("Desk", OFFICE) })
 result = run({ need(5012, "Kitchen Pendant") }, { spares = "any", renameSpares = true })
 T.eq("the office spare is bound", consumerOf(5012), 510)
 T.eq("it is renamed", C4:GetDeviceDisplayName(510), "Kitchen Pendant")
+
+T.section("Spares: 'named' takes one from any room only with the need's name")
+project({ [500] = existing("Pantry", KITCHEN), [510] = existing("Kitchen Pendant", OFFICE) })
+result = run({ need(5012, "Kitchen Pendant"), need(5013, "Hall Pendant") }, { spares = "named" })
+T.eq("the one with its name is bound, from another room", consumerOf(5012), 510)
+T.eq("a need no spare has the name of gets a new one", result and { result.spares, result.added }, { 1, 1 })
+T.eq("the spare with another name stays bound to nothing", C4:GetBoundProviderDevice(500, 5002), 0)
 
 T.section("A companion another binding had is not a spare")
 project({ [500] = existing("Pantry", KITCHEN) })
@@ -1100,6 +1146,45 @@ do
   InstallDrivers = installDrivers
   T.eq("no install is asked for", installs, 0)
 end
+
+T.section("roomNamed finds the room a name names, by whole words, the longest")
+ShimSetDevices({
+  [10] = { deviceName = "Bathroom", driverFileName = "roomdevice.c4i" },
+  [11] = { deviceName = "Master Bathroom", driverFileName = "roomdevice.c4i" },
+  [12] = { deviceName = "Den", driverFileName = "roomdevice.c4i" },
+  [13] = { deviceName = "Kid's Room", driverFileName = "roomdevice.c4i" },
+  [15] = { deviceName = "Bedroom", driverFileName = "roomdevice.c4i" },
+  [14] = { deviceName = "Bedroom", driverFileName = "roomdevice.c4i" },
+})
+T.eq("of two rooms of one name, the lowest id", companions.roomNamed("Bedroom Lamp"), 14)
+T.eq("the longest of two that match", companions.roomNamed("Master Bathroom Floor"), 11)
+T.eq("case ignored", companions.roomNamed("bathroom heat"), 10)
+T.eq("not inside a word", companions.roomNamed("Garden Lights"), nil)
+T.eq("punctuation ignored", companions.roomNamed("Kid's Room: Floor"), 13)
+T.eq("none", companions.roomNamed("Sunroom"), nil)
+for _, ids in ipairs({ { 900014, 900015 }, { 70031, 1031 }, { 2047, 513 } }) do
+  local low, high = math.min(ids[1], ids[2]), math.max(ids[1], ids[2])
+  ShimSetDevices({
+    [ids[2]] = { deviceName = "Office", driverFileName = "roomdevice.c4i" },
+    [ids[1]] = { deviceName = "Office", driverFileName = "roomdevice.c4i" },
+  })
+  T.eq("and with ids " .. low .. " and " .. high, companions.roomNamed("Office Light"), low)
+end
+
+T.section("markGone renames the companion of a device that is gone, once, and takes it off when it is back")
+project({ [500] = existing("Island", KITCHEN), [510] = existing("Pantry", KITCHEN) })
+Bind(ME, 5012, 500, 5002, "EXAMPLE_LIGHT")
+Bind(ME, 5013, 510, 5002, "EXAMPLE_LIGHT")
+local GONE = " - REMOVED"
+companions:markGone({ [5012] = true, [5013] = false }, GONE)
+T.eq("the gone one is renamed", C4:GetDeviceDisplayName(501), "Island - REMOVED")
+T.eq("the other is left", C4:GetDeviceDisplayName(511), "Pantry")
+companions:markGone({ [5012] = true }, GONE)
+T.eq("only once", C4:GetDeviceDisplayName(501), "Island - REMOVED")
+companions:markGone({ [5012] = false }, GONE)
+T.eq("back, the suffix comes off", C4:GetDeviceDisplayName(501), "Island")
+companions:markGone({ [5014] = true }, GONE)
+T.eq("a binding with no companion changes nothing", C4:GetDeviceDisplayName(511), "Pantry")
 
 T.section("A companion with two proxies is shown by its first")
 project()
