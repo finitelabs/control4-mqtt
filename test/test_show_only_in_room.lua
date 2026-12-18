@@ -185,8 +185,14 @@ end
 --- Runs KeepOnlyInThisRoom in this driver.
 --- @param room integer|nil The room the item is in.
 --- @param proxies table<integer, true>|nil
+--- @param noRoomConnection? boolean Whether its first proxy has no connection for a room, as a floor thermostat.
 --- @return string printed
-local function keepOnlyInThisRoom(room, proxies)
+local function keepOnlyInThisRoom(room, proxies, noRoomConnection)
+  ShimSetDeviceBindings(HALL, {
+    not noRoomConnection
+        and { id = SELECTION, type = 2, provider = true, name = "Room Selection", class = "TEMPERATURE" }
+      or nil,
+  })
   ShimSetRoom(room)
   project[C4:GetDeviceID()] = { deviceName = "Hall Thermostat", driverFileName = "example.c4z", proxies = proxies }
   refreshed = nil
@@ -256,10 +262,10 @@ for _, half in ipairs({ false, true }) do
   function C4:Bind() end
   printed = keepOnlyInThisRoom(OFFICE, { [HALL] = true })
   C4.Bind = shimBind
-  T.eq("a thermostat with no room connection changes nothing in the office", thermostats().office, before)
+  T.eq("a bind that doesn't hold changes nothing in the office", thermostats().office, before)
   T.truthy(
-    "and it prints only that the room can't use it",
-    printed:find("is connected to no other room; it has no connection for a room, so the room can't use it%s*$")
+    "and it prints that the room couldn't be connected",
+    printed:find("is connected to no other room; the room couldn't be connected to it%s*$")
   )
 end
 
@@ -306,6 +312,27 @@ for missing, run in pairs({
   T.eq("no room is told", sent, {})
   T.eq("the kitchen keeps it", thermostats().kitchen, { HALL, HALL })
   T.eq("Navigators are not refreshed", refreshed, nil)
+end
+
+T.section("A thermostat with no connection for a room is shown only there, and connected to nothing")
+for _, others in ipairs({ {}, { [OFFICE] = SPARE } }) do
+  connected(others)
+  local bound = {}
+  local shimBind = C4.Bind
+  function C4:Bind(...)
+    bound[#bound + 1] = { ... }
+    return shimBind(self, ...)
+  end
+  printed = keepOnlyInThisRoom(OFFICE, { [HALL] = true }, true)
+  C4.Bind = shimBind
+  local when = others[OFFICE] and "with another thermostat in the room" or "in a room with none"
+  T.eq(when .. ": nothing is bound", bound, {})
+  T.truthy(
+    when .. ": it prints that no room uses it",
+    printed:find("Hall Thermostat now shows only in Office; it has no connection for a room", 1, true)
+  )
+  T.eq(when .. ": and says nothing of another thermostat", printed:find("another thermostat", 1, true), nil)
+  T.eq(when .. ": Navigators are refreshed", refreshed ~= nil, true)
 end
 
 T.finish()

@@ -25,6 +25,7 @@ local updateSettings = require("lib.update-settings")
 --- @alias SpareRule
 --- | "room" # A companion bound to nothing in the need's room.
 --- | "any" # A companion bound to nothing anywhere in the project.
+--- | "named" # A companion bound to nothing anywhere in the project, with the need's name.
 
 --- @class CompanionOptions
 --- @field spares? SpareRule Which companions bound to nothing a need can take; none when nil.
@@ -140,13 +141,16 @@ end
 
 --- Binds a companion to a need's binding, and reads it back from the companion, since C4:Bind answers nothing. The
 --- companion is the binding's from here, bound or not, so a later setup binds it again rather than adding another.
+--- One already on the binding is not bound twice: Director binds a consumer with autobind as it adds it.
 --- @param need CompanionNeed
 --- @param deviceId integer
 --- @return boolean bound
 local function connect(need, deviceId)
   local me = tointeger(C4:GetDeviceID())
   remember(need.binding, deviceId)
-  Bind(me, need.binding, deviceId, need.consumer, need.class)
+  if boundTo(need.binding) ~= deviceId then
+    Bind(me, need.binding, deviceId, need.consumer, need.class)
+  end
   if tointeger(C4:GetBoundProviderDevice(deviceId, need.consumer)) ~= me then
     log:error("Companions: %s did not bind to binding %s", deviceId, need.binding)
     return false
@@ -165,6 +169,20 @@ local function previous(need)
   end
 end
 
+--- @param rule SpareRule
+--- @param need CompanionNeed
+--- @param id integer
+--- @param device table The companion as C4:GetDevices gives it.
+--- @return boolean
+local function allows(rule, need, id, device)
+  if rule == "any" then
+    return true
+  elseif rule == "named" then
+    return C4:GetDeviceDisplayName(proxyOf(id) or id) == need.name
+  end
+  return rule == "room" and tointeger(device.roomId) == roomOf(need)
+end
+
 --- The lowest-id companion of a need's driver, bound to nothing, that the rule allows and no binding has.
 --- @param need CompanionNeed
 --- @param rule SpareRule|nil
@@ -181,7 +199,7 @@ local function spare(need, rule, taken)
       id
       and not taken[id]
       and device.driverFileName == need.file
-      and (rule == "any" or tointeger(device.roomId) == roomOf(need))
+      and allows(rule, need, id, device)
       and unbound(id, need.consumer)
       and (lowest == nil or id < lowest)
     then
@@ -225,7 +243,9 @@ local function add(need)
       elseif added then
         log:warn("Companions: %s was added as %s after its timeout", need.file, deviceId)
         ShowInRoom(added.proxy or added.id, roomOf(need))
-        if boundTo(need.binding) == nil and unbound(added.id, need.consumer) and connect(need, added.id) then
+        local holder = boundTo(need.binding)
+        local free = holder == nil and unbound(added.id, need.consumer)
+        if (free or holder == added.id) and connect(need, added.id) then
           RefreshNavs()
         end
       end
@@ -402,7 +422,8 @@ function Companions:setup(needs, options)
       end
       taken[added.id] = true
       ShowInRoom(added.proxy or added.id, roomOf(need))
-      if boundTo(need.binding) ~= nil then
+      local holder = boundTo(need.binding)
+      if holder ~= nil and holder ~= added.id then
         -- An earlier add for this binding answered late and took it while this one was asked for.
         log:warn("Companions: binding %s was taken already; %s is left bound to nothing", need.binding, added.id)
         count("failed")
@@ -422,6 +443,49 @@ function Companions:setup(needs, options)
 
   nextNeed()
   return done
+end
+
+--- The room a device's name names: the room whose name is in it as whole words, the longest when several are, case
+--- and punctuation ignored, as "Master Bathroom" for "Master Bathroom Floor", the lowest id among rooms of one name.
+--- Nil when none is. For a need's `room`.
+--- @param name string
+--- @return integer|nil roomId
+function Companions.roomNamed(name)
+  local function words(text)
+    return (tostring(text or ""):lower():gsub("[^%w]+", " "):gsub("^ +", ""):gsub(" +$", ""))
+  end
+  local wanted = " " .. words(name) .. " "
+  local best, length
+  for id, room in pairs(C4:GetDevicesByC4iName("roomdevice.c4i") or {}) do
+    local named = words(room)
+    id = tointeger(id)
+    local longer = length == nil or #named > length or (#named == length and id < best)
+    if named ~= "" and wanted:find(" " .. named .. " ", 1, true) and longer then
+      best, length = id, #named
+    end
+  end
+  return best
+end
+
+--- Renames the companion on each binding whose device is gone, with `suffix` added, so the integrator can find it and
+--- delete it, and takes the suffix off one whose device is back. Nothing else is changed.
+--- @param gone table<integer, boolean> By binding, whether its device is gone.
+--- @param suffix string What is added to the name, as " - REMOVED FROM KOHLER".
+function Companions:markGone(gone, suffix)
+  for binding, isGone in pairs(gone) do
+    for id in pairs(C4:GetBoundConsumerDevices(C4:GetDeviceID(), binding) or {}) do
+      local proxy = proxyOf(tointeger(id)) or tointeger(id)
+      local name = proxy and C4:GetDeviceDisplayName(proxy)
+      local marked = name ~= nil and #name > #suffix and name:sub(-#suffix) == suffix
+      if name and isGone and not marked then
+        log:info("Companions: the device of %s is gone; renaming it", name)
+        RenameDevice(proxy, name .. suffix)
+      elseif name and not isGone and marked then
+        log:info("Companions: the device of %s is back; renaming it", name)
+        RenameDevice(proxy, name:sub(1, -#suffix - 1))
+      end
+    end
+  end
 end
 
 --- Starts the record of the needs set up, the first time it is called: call it at every start, before any other call,
